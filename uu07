@@ -18,16 +18,34 @@ local Camera = workspace.CurrentCamera
 local Config = {
     ESP = false,
     LockMode = "Smart",
+    LockBindMode = "E",
+    LockActivation = "Toggle",
     LockBind = Enum.KeyCode.E,
     MenuBind = Enum.KeyCode.Q,
     LockActive = false,
     MenuOpen = true,
 }
 
+local Theme = {
+    Bg        = Color3.fromRGB(18, 18, 24),
+    Panel     = Color3.fromRGB(24, 24, 32),
+    Card      = Color3.fromRGB(32, 32, 42),
+    CardHover = Color3.fromRGB(42, 42, 56),
+    Accent    = Color3.fromRGB(120, 90, 255),
+    Accent2   = Color3.fromRGB(80, 200, 255),
+    On        = Color3.fromRGB(120, 255, 170),
+    Off       = Color3.fromRGB(150, 150, 170),
+    Text      = Color3.fromRGB(230, 230, 245),
+    TextDim   = Color3.fromRGB(150, 150, 170),
+    Selected  = Color3.fromRGB(70, 140, 90),
+    Stroke    = Color3.fromRGB(60, 60, 80),
+}
+
 local MainFrame
 local Connections = {}
-local Selected = {}   -- [player] = true
-local ESPObjects = {} -- [player] = {hl=Highlight, billboard=BillboardGui}
+local Selected = {}
+local ESPObjects = {}
+local StatusLabel
 
 local function disconnectAll()
     for _, c in ipairs(Connections) do
@@ -100,16 +118,17 @@ local function pickTarget()
         if plr ~= LocalPlayer and isAlive(plr) then
             local root = getRoot(plr)
             if root then
-                local dist
+                local dist = math.huge
                 if Config.LockMode == "Crosshair" then
-                    -- ближайший к центру экрана
                     local screenPos, onScreen = Camera:WorldToViewportPoint(root.Position)
-                    if not onScreen then continue end
-                    local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
-                    dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                    if onScreen then
+                        local center = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+                        dist = (Vector2.new(screenPos.X, screenPos.Y) - center).Magnitude
+                    end
                 else
-                    -- Smart / Nearest: по дистанции в мире
-                    dist = myRoot and (root.Position - myRoot.Position).Magnitude or math.huge
+                    if myRoot then
+                        dist = (root.Position - myRoot.Position).Magnitude
+                    end
                 end
                 if dist < bestDist then
                     best, bestDist = plr, dist
@@ -123,37 +142,103 @@ end
 local function updateLock()
     if not Config.LockActive then return end
     local target = pickTarget()
-    if target then
-        local root = getRoot(target)
-        if root then
-            Camera.CFrame = CFrame.new(Camera.CFrame.Position, root.Position)
-        end
+    if not target then
+        if StatusLabel then StatusLabel.Text = "Status: no target" end
+        return
+    end
+    local root = getRoot(target)
+    if not root then return end
+
+    local camPos = Camera.CFrame.Position
+    local lookAt = root.Position
+    if (lookAt - camPos).Magnitude < 0.1 then return end
+    Camera.CFrame = CFrame.lookAt(camPos, lookAt)
+
+    if StatusLabel then
+        StatusLabel.Text = "Status: locked -> " .. target.Name
+        StatusLabel.TextColor3 = Theme.On
     end
 end
 
--- ===== GUI =====
+-- ===== UI helpers =====
+local function corner(parent, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 8)
+    c.Parent = parent
+    return c
+end
+
+local function stroke(parent, color, thickness)
+    local s = Instance.new("UIStroke")
+    s.Color = color or Theme.Stroke
+    s.Thickness = thickness or 1
+    s.Transparency = 0.3
+    s.Parent = parent
+    return s
+end
+
+local function pad(parent, all)
+    local p = Instance.new("UIPadding")
+    p.PaddingTop = UDim.new(0, all)
+    p.PaddingBottom = UDim.new(0, all)
+    p.PaddingLeft = UDim.new(0, all)
+    p.PaddingRight = UDim.new(0, all)
+    p.Parent = parent
+    return p
+end
+
 local function CreateToggle(parent, labelText, configKey, callback)
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -4, 0, 28)
-    btn.BackgroundColor3 = Color3.fromRGB(35, 35, 44)
-    btn.BackgroundTransparency = 0.15
-    btn.TextColor3 = Color3.fromRGB(220, 220, 240)
-    btn.Font = Enum.Font.Gotham
-    btn.TextSize = 12
+    btn.Size = UDim2.new(1, -8, 0, 32)
+    btn.BackgroundColor3 = Theme.Card
+    btn.Text = ""
+    btn.AutoButtonColor = false
     btn.ZIndex = 3
     btn.Parent = parent
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    corner(btn, 8)
+    stroke(btn, Theme.Stroke, 1)
 
-    local function syncText()
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -70, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = labelText
+    lbl.TextColor3 = Theme.Text
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.ZIndex = 4
+    lbl.Parent = btn
+
+    local pill = Instance.new("Frame")
+    pill.Size = UDim2.new(0, 44, 0, 20)
+    pill.Position = UDim2.new(1, -54, 0.5, -10)
+    pill.BackgroundColor3 = Theme.Off
+    pill.ZIndex = 4
+    pill.Parent = btn
+    corner(pill, 10)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Position = UDim2.new(0, 2, 0.5, -8)
+    knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+    knob.ZIndex = 5
+    knob.Parent = pill
+    corner(knob, 8)
+
+    local function sync()
         local active = Config[configKey] == true
-        btn.Text = string.format("%s: %s", labelText, active and "ON" or "OFF")
-        btn.TextColor3 = active and Color3.fromRGB(140, 255, 170) or Color3.fromRGB(190, 190, 210)
+        pill.BackgroundColor3 = active and Theme.On or Theme.Off
+        knob.Position = active and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
+        lbl.TextColor3 = active and Theme.On or Theme.Text
     end
-    syncText()
+    sync()
 
+    btn.MouseEnter:Connect(function() btn.BackgroundColor3 = Theme.CardHover end)
+    btn.MouseLeave:Connect(function() btn.BackgroundColor3 = Theme.Card end)
     btn.MouseButton1Click:Connect(function()
         Config[configKey] = not Config[configKey]
-        syncText()
+        sync()
         if callback then callback(Config[configKey]) end
     end)
     return btn
@@ -165,25 +250,45 @@ local function CreateChoice(parent, labelText, configKey, choices, callback)
         if v == Config[configKey] then index = i break end
     end
     local btn = Instance.new("TextButton")
-    btn.Size = UDim2.new(1, -4, 0, 28)
-    btn.BackgroundColor3 = Color3.fromRGB(35, 35, 44)
-    btn.BackgroundTransparency = 0.15
-    btn.TextColor3 = Color3.fromRGB(200, 200, 220)
-    btn.Font = Enum.Font.Gotham
-    btn.TextSize = 12
+    btn.Size = UDim2.new(1, -8, 0, 32)
+    btn.BackgroundColor3 = Theme.Card
+    btn.Text = ""
+    btn.AutoButtonColor = false
     btn.ZIndex = 3
     btn.Parent = parent
-    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
+    corner(btn, 8)
+    stroke(btn, Theme.Stroke, 1)
 
-    local function syncText()
-        btn.Text = string.format("%s: %s", labelText, tostring(Config[configKey]))
-    end
-    syncText()
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(0.5, -10, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = labelText
+    lbl.TextColor3 = Theme.TextDim
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.ZIndex = 4
+    lbl.Parent = btn
 
+    local val = Instance.new("TextLabel")
+    val.Size = UDim2.new(0.5, -10, 1, 0)
+    val.Position = UDim2.new(0.5, 0, 0, 0)
+    val.BackgroundTransparency = 1
+    val.Text = tostring(Config[configKey])
+    val.TextColor3 = Theme.Accent2
+    val.TextXAlignment = Enum.TextXAlignment.Right
+    val.Font = Enum.Font.GothamMedium
+    val.TextSize = 12
+    val.ZIndex = 4
+    val.Parent = btn
+
+    btn.MouseEnter:Connect(function() btn.BackgroundColor3 = Theme.CardHover end)
+    btn.MouseLeave:Connect(function() btn.BackgroundColor3 = Theme.Card end)
     btn.MouseButton1Click:Connect(function()
         index = (index % #choices) + 1
         Config[configKey] = choices[index]
-        syncText()
+        val.Text = tostring(Config[configKey])
         if callback then callback(Config[configKey]) end
     end)
     return btn
@@ -201,33 +306,40 @@ local function BuildGUI()
     MenuGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
     MenuGui.Parent = CoreGui
 
+    -- Кнопка Q
     local ToggleBtn = Instance.new("TextButton")
     ToggleBtn.Name = "ToggleMenuBtn"
-    ToggleBtn.Size = UDim2.new(0, 40, 0, 40)
-    ToggleBtn.Position = UDim2.new(0, 20, 0.5, -20)
-    ToggleBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
+    ToggleBtn.Size = UDim2.new(0, 44, 0, 44)
+    ToggleBtn.Position = UDim2.new(0, 20, 0.5, -22)
+    ToggleBtn.BackgroundColor3 = Theme.Accent
     ToggleBtn.Text = "Q"
-    ToggleBtn.TextColor3 = Color3.fromRGB(200, 200, 255)
+    ToggleBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
     ToggleBtn.Font = Enum.Font.GothamBold
-    ToggleBtn.TextSize = 16
+    ToggleBtn.TextSize = 18
     ToggleBtn.ZIndex = 10
+    ToggleBtn.AutoButtonColor = false
     ToggleBtn.Parent = MenuGui
-    Instance.new("UICorner", ToggleBtn).CornerRadius = UDim.new(0, 8)
+    corner(ToggleBtn, 10)
+    stroke(ToggleBtn, Theme.Accent2, 1)
 
+    ToggleBtn.MouseEnter:Connect(function() ToggleBtn.BackgroundColor3 = Theme.Accent2 end)
+    ToggleBtn.MouseLeave:Connect(function() ToggleBtn.BackgroundColor3 = Theme.Accent end)
+
+    -- Главное окно
     MainFrame = Instance.new("Frame")
     MainFrame.Name = "MainFrame"
-    MainFrame.Size = UDim2.new(0, 280, 0, 460)
-    MainFrame.Position = UDim2.new(0.5, -140, 0.5, -230)
-    MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
-    MainFrame.BackgroundTransparency = 0.15
+    MainFrame.Size = UDim2.new(0, 300, 0, 520)
+    MainFrame.Position = UDim2.new(0.5, -150, 0.5, -260)
+    MainFrame.BackgroundColor3 = Theme.Bg
     MainFrame.Active = true
     MainFrame.Visible = Config.MenuOpen
     MainFrame.ClipsDescendants = true
     MainFrame.ZIndex = 5
     MainFrame.Parent = MenuGui
-    Instance.new("UICorner", MainFrame).CornerRadius = UDim.new(0, 8)
+    corner(MainFrame, 12)
+    stroke(MainFrame, Theme.Stroke, 1)
 
-    -- перетаскивание вручную (Draggable deprecated)
+    -- drag
     local dragStart, startPos
     MainFrame.InputBegan:Connect(function(input)
         if input.UserInputType == Enum.UserInputType.MouseButton1
@@ -251,91 +363,240 @@ local function BuildGUI()
         end
     end)
 
+    -- Header с градиентом
+    local Header = Instance.new("Frame")
+    Header.Size = UDim2.new(1, 0, 0, 54)
+    Header.BackgroundColor3 = Theme.Panel
+    Header.ZIndex = 6
+    Header.Parent = MainFrame
+    corner(Header, 12)
+
+    local HeaderGrad = Instance.new("UIGradient")
+    HeaderGrad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, Theme.Accent),
+        ColorSequenceKeypoint.new(1, Theme.Accent2),
+    })
+    HeaderGrad.Rotation = 20
+    HeaderGrad.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.75),
+        NumberSequenceKeypoint.new(1, 0.95),
+    })
+    HeaderGrad.Parent = Header
+
     local Title = Instance.new("TextLabel")
-    Title.Size = UDim2.new(1, 0, 0, 35)
-    Title.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
-    Title.BackgroundTransparency = 0.2
-    Title.Text = "  Dan FFA | diorovve & sobhanlover"
-    Title.TextColor3 = Color3.fromRGB(200, 200, 255)
+    Title.Size = UDim2.new(1, -20, 0, 24)
+    Title.Position = UDim2.new(0, 14, 0, 8)
+    Title.BackgroundTransparency = 1
+    Title.Text = "Dan FFA"
+    Title.TextColor3 = Theme.Text
     Title.TextXAlignment = Enum.TextXAlignment.Left
     Title.Font = Enum.Font.GothamBold
-    Title.TextSize = 12
-    Title.ZIndex = 6
-    Title.Parent = MainFrame
-    Instance.new("UICorner", Title).CornerRadius = UDim.new(0, 8)
+    Title.TextSize = 16
+    Title.ZIndex = 7
+    Title.Parent = Header
 
+    local SubTitle = Instance.new("TextLabel")
+    SubTitle.Size = UDim2.new(1, -20, 0, 16)
+    SubTitle.Position = UDim2.new(0, 14, 0, 30)
+    SubTitle.BackgroundTransparency = 1
+    SubTitle.Text = "diorovve & sobhanlover"
+    SubTitle.TextColor3 = Theme.TextDim
+    SubTitle.TextXAlignment = Enum.TextXAlignment.Left
+    SubTitle.Font = Enum.Font.Gotham
+    SubTitle.TextSize = 11
+    SubTitle.ZIndex = 7
+    SubTitle.Parent = Header
+
+    -- Scroll
     local Scroll = Instance.new("ScrollingFrame")
-    Scroll.Position = UDim2.new(0, 6, 0, 42)
-    Scroll.Size = UDim2.new(1, -12, 1, -48)
+    Scroll.Position = UDim2.new(0, 10, 0, 62)
+    Scroll.Size = UDim2.new(1, -20, 1, -70)
     Scroll.BackgroundTransparency = 1
     Scroll.ScrollBarThickness = 4
+    Scroll.ScrollBarImageColor3 = Theme.Accent
     Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
     Scroll.ZIndex = 3
     Scroll.Parent = MainFrame
 
     local Layout = Instance.new("UIListLayout")
-    Layout.Padding = UDim.new(0, 4)
+    Layout.Padding = UDim.new(0, 6)
     Layout.SortOrder = Enum.SortOrder.LayoutOrder
     Layout.Parent = Scroll
+
+    -- Секция: Lock
+    local SectionLock = Instance.new("TextLabel")
+    SectionLock.Size = UDim2.new(1, -8, 0, 18)
+    SectionLock.BackgroundTransparency = 1
+    SectionLock.Text = "LOCK"
+    SectionLock.TextColor3 = Theme.TextDim
+    SectionLock.TextXAlignment = Enum.TextXAlignment.Left
+    SectionLock.Font = Enum.Font.GothamBold
+    SectionLock.TextSize = 11
+    SectionLock.ZIndex = 3
+    SectionLock.Parent = Scroll
+
+    CreateChoice(Scroll, "Mode", "LockMode", { "Smart", "Nearest", "Crosshair" })
+    CreateChoice(Scroll, "Bind", "LockBindMode", { "E", "RMB" })
+    CreateChoice(Scroll, "Activation", "LockActivation", { "Toggle", "Hold" })
+
+    -- Секция: ESP
+    local SectionESP = Instance.new("TextLabel")
+    SectionESP.Size = UDim2.new(1, -8, 0, 18)
+    SectionESP.BackgroundTransparency = 1
+    SectionESP.Text = "ESP"
+    SectionESP.TextColor3 = Theme.TextDim
+    SectionESP.TextXAlignment = Enum.TextXAlignment.Left
+    SectionESP.Font = Enum.Font.GothamBold
+    SectionESP.TextSize = 11
+    SectionESP.ZIndex = 3
+    SectionESP.Parent = Scroll
 
     CreateToggle(Scroll, "ESP (only selected)", "ESP", function()
         RefreshAllESP()
     end)
 
-    CreateChoice(Scroll, "Lock Mode", "LockMode", { "Smart", "Nearest", "Crosshair" })
+    -- Секция: Players
+    local SectionPlayers = Instance.new("TextLabel")
+    SectionPlayers.Size = UDim2.new(1, -8, 0, 18)
+    SectionPlayers.BackgroundTransparency = 1
+    SectionPlayers.Text = "PLAYERS"
+    SectionPlayers.TextColor3 = Theme.TextDim
+    SectionPlayers.TextXAlignment = Enum.TextXAlignment.Left
+    SectionPlayers.Font = Enum.Font.GothamBold
+    SectionPlayers.TextSize = 11
+    SectionPlayers.ZIndex = 3
+    SectionPlayers.Parent = Scroll
 
-    -- Список игроков
     local PlayerList = Instance.new("Frame")
     PlayerList.Name = "PlayerList"
-    PlayerList.Size = UDim2.new(1, -4, 0, 300)
-    PlayerList.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
-    PlayerList.BackgroundTransparency = 0.2
+    PlayerList.Size = UDim2.new(1, -8, 0, 300)
+    PlayerList.BackgroundColor3 = Theme.Panel
     PlayerList.ZIndex = 3
     PlayerList.Parent = Scroll
-    Instance.new("UICorner", PlayerList).CornerRadius = UDim.new(0, 6)
+    corner(PlayerList, 8)
+    stroke(PlayerList, Theme.Stroke, 1)
 
     local PScroll = Instance.new("ScrollingFrame")
-    PScroll.Size = UDim2.new(1, -6, 1, -6)
-    PScroll.Position = UDim2.new(0, 3, 0, 3)
+    PScroll.Size = UDim2.new(1, -8, 1, -8)
+    PScroll.Position = UDim2.new(0, 4, 0, 4)
     PScroll.BackgroundTransparency = 1
     PScroll.ScrollBarThickness = 3
+    PScroll.ScrollBarImageColor3 = Theme.Accent
     PScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     PScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
     PScroll.ZIndex = 4
     PScroll.Parent = PlayerList
 
     local PLayout = Instance.new("UIListLayout")
-    PLayout.Padding = UDim.new(0, 3)
+    PLayout.Padding = UDim.new(0, 4)
     PLayout.SortOrder = Enum.SortOrder.LayoutOrder
     PLayout.Parent = PScroll
 
-    -- заполнение списка
+    -- Status
+    StatusLabel = Instance.new("TextLabel")
+    StatusLabel.Size = UDim2.new(1, -20, 0, 18)
+    StatusLabel.Position = UDim2.new(0, 10, 1, -24)
+    StatusLabel.BackgroundTransparency = 1
+    StatusLabel.Text = "Status: idle"
+    StatusLabel.TextColor3 = Theme.TextDim
+    StatusLabel.TextXAlignment = Enum.TextXAlignment.Left
+    StatusLabel.Font = Enum.Font.Gotham
+    StatusLabel.TextSize = 11
+    StatusLabel.ZIndex = 6
+    StatusLabel.Parent = MainFrame
+
+    local function makePlayerRow(plr)
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, -8, 0, 40)
+        row.BackgroundColor3 = Selected[plr] and Theme.Selected or Theme.Card
+        row.Text = ""
+        row.AutoButtonColor = false
+        row.ZIndex = 5
+        row.Parent = PScroll
+        corner(row, 6)
+        stroke(row, Theme.Stroke, 1)
+
+        -- Аватар
+        local av = Instance.new("ImageLabel")
+        av.Size = UDim2.new(0, 28, 0, 28)
+        av.Position = UDim2.new(0, 6, 0.5, -14)
+        av.BackgroundColor3 = Theme.Panel
+        av.Image = "rbxthumb://type=AvatarHeadShot&id=" .. plr.UserId .. "&w=48&h=48"
+        av.ZIndex = 6
+        av.Parent = row
+        corner(av, 14)
+
+        -- Имя
+        local nameLbl = Instance.new("TextLabel")
+        nameLbl.Size = UDim2.new(1, -90, 0, 16)
+        nameLbl.Position = UDim2.new(0, 42, 0, 5)
+        nameLbl.BackgroundTransparency = 1
+        nameLbl.Text = plr.Name
+        nameLbl.TextColor3 = Theme.Text
+        nameLbl.TextXAlignment = Enum.TextXAlignment.Left
+        nameLbl.Font = Enum.Font.GothamMedium
+        nameLbl.TextSize = 12
+        nameLbl.ZIndex = 6
+        nameLbl.Parent = row
+
+        -- Статус (HP / dead)
+        local st = Instance.new("TextLabel")
+        st.Size = UDim2.new(1, -90, 0, 12)
+        st.Position = UDim2.new(0, 42, 0, 21)
+        st.BackgroundTransparency = 1
+        st.Text = isAlive(plr) and "alive" or "dead"
+        st.TextColor3 = isAlive(plr) and Theme.On or Theme.Off
+        st.TextXAlignment = Enum.TextXAlignment.Left
+        st.Font = Enum.Font.Gotham
+        st.TextSize = 10
+        st.ZIndex = 6
+        st.Parent = row
+
+        -- Чек
+        local check = Instance.new("TextLabel")
+        check.Size = UDim2.new(0, 22, 0, 22)
+        check.Position = UDim2.new(1, -30, 0.5, -11)
+        check.BackgroundTransparency = 1
+        check.Text = Selected[plr] and "✓" or ""
+        check.TextColor3 = Theme.On
+        check.Font = Enum.Font.GothamBold
+        check.TextSize = 16
+        check.ZIndex = 6
+        check.Parent = row
+
+        row.MouseEnter:Connect(function()
+            if not Selected[plr] then row.BackgroundColor3 = Theme.CardHover end
+        end)
+        row.MouseLeave:Connect(function()
+            if not Selected[plr] then row.BackgroundColor3 = Theme.Card end
+        end)
+        row.MouseButton1Click:Connect(function()
+            Selected[plr] = not Selected[plr] or nil
+            row.BackgroundColor3 = Selected[plr] and Theme.Selected or Theme.Card
+            check.Text = Selected[plr] and "✓" or ""
+            RefreshAllESP()
+        end)
+
+        -- обновление статуса
+        local conn = RunService.Heartbeat:Connect(function()
+            if row.Parent == nil then conn:Disconnect() return end
+            local alive = isAlive(plr)
+            st.Text = alive and "alive" or "dead"
+            st.TextColor3 = alive and Theme.On or Theme.Off
+        end)
+        table.insert(Connections, conn)
+
+        return row
+    end
+
     local function refreshPlayerList()
         for _, c in ipairs(PScroll:GetChildren()) do
             if c:IsA("TextButton") then c:Destroy() end
         end
         for _, plr in ipairs(Players:GetPlayers()) do
             if plr ~= LocalPlayer then
-                local btn = Instance.new("TextButton")
-                btn.Size = UDim2.new(1, -4, 0, 26)
-                btn.BackgroundColor3 = Selected[plr] and Color3.fromRGB(60, 110, 70)
-                    or Color3.fromRGB(35, 35, 44)
-                btn.TextColor3 = Color3.fromRGB(220, 220, 240)
-                btn.Font = Enum.Font.Gotham
-                btn.TextSize = 12
-                btn.Text = (Selected[plr] and "[x] " or "[ ] ") .. plr.Name
-                btn.ZIndex = 5
-                btn.Parent = PScroll
-                Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 6)
-
-                btn.MouseButton1Click:Connect(function()
-                    Selected[plr] = not Selected[plr] or nil
-                    btn.BackgroundColor3 = Selected[plr] and Color3.fromRGB(60, 110, 70)
-                        or Color3.fromRGB(35, 35, 44)
-                    btn.Text = (Selected[plr] and "[x] " or "[ ] ") .. plr.Name
-                    RefreshAllESP()
-                end)
+                makePlayerRow(plr)
             end
         end
     end
@@ -359,13 +620,44 @@ local function BuildGUI()
         if gp then return end
         if input.KeyCode == Config.MenuBind then
             toggleMenu()
-        elseif input.KeyCode == Config.LockBind then
-            Config.LockActive = not Config.LockActive
+        end
+    end))
+
+    table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gp)
+        if gp then return end
+        if isLockInput(input) then
+            if Config.LockActivation == "Toggle" then
+                Config.LockActive = not Config.LockActive
+            else
+                Config.LockActive = true
+            end
+            if StatusLabel and not Config.LockActive then
+                StatusLabel.Text = "Status: idle"
+                StatusLabel.TextColor3 = Theme.TextDim
+            end
+        end
+    end))
+
+    table.insert(Connections, UserInputService.InputEnded:Connect(function(input, gp)
+        if Config.LockActivation == "Hold" and isLockInput(input) then
+            Config.LockActive = false
+            if StatusLabel then
+                StatusLabel.Text = "Status: idle"
+                StatusLabel.TextColor3 = Theme.TextDim
+            end
         end
     end))
 end
 
--- ===== Главный цикл =====
+-- ===== главный цикл =====
+local function isLockInput(input)
+    if Config.LockBindMode == "RMB" then
+        return input.UserInputType == Enum.UserInputType.MouseButton2
+    else
+        return input.KeyCode == Enum.KeyCode.E
+    end
+end
+
 table.insert(Connections, RunService.RenderStepped:Connect(function()
     updateLock()
 end))
@@ -382,7 +674,6 @@ table.insert(Connections, RunService.Heartbeat:Connect(function()
     end
 end))
 
--- при респавне персонажа — пересоздать ESP
 table.insert(Connections, LocalPlayer.CharacterAdded:Connect(function()
     task.wait(1)
     RefreshAllESP()
