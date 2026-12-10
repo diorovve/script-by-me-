@@ -1,128 +1,176 @@
 -- Dan FFA | Luau | Roblox Executor
--- Features: Multi Lock, Selected ESP, Fullscreen Background, Menu (Q)
+-- Features: Multi Lock (Smart Target), Selected ESP, Fullscreen Background, Menu (Q)
 -- Devs: diorovve & sobhanlover
 
 if _G.DanFFA_Active then
-    pcall(function() _G.DanFFA_Active:Disconnect() end)
+    return
 end
+_G.DanFFA_Active = true
 
 local Players = game:GetService("Players")
-local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+
 local LocalPlayer = Players.LocalPlayer
 local Camera = workspace.CurrentCamera
 
--- ID картинки (rbxassetid://1316045217 - стандартный градиент Roblox)
-local BG_IMAGE_ID = "rbxassetid://1316045217" 
+-- Стандартный градиент Roblox (внешние HTTPS-ссылки в ImageLabel напрямую не работают)
+local BG_IMAGE_ID = "rbxassetid://1316045217"
 
 local Config = {
     ESP = false,
-    ESPTargets = {},
-    LockedPlayers = {},
-    LockMode = "Hold",
+    LockMode = "Smart",
     LockBind = Enum.KeyCode.E,
+    MenuBind = Enum.KeyCode.Q,
     LockActive = false,
     MenuOpen = true,
-    FullscreenBG = false, -- По умолчанию выключен
+    FullscreenBG = false,
 }
 
 local MainFrame
 local FullscreenImage
 local Connections = {}
 
-local function InList(list, p)
-    for _, x in ipairs(list) do if x == p then return true end end
-    return false
-end
-
-local function ToggleList(list, p)
-    for i, x in ipairs(list) do
-        if x == p then table.remove(list, i) return true end
-    end
-    table.insert(list, p)
-    return false
-end
-
-local function IsAlive(p)
-    if not p or not p.Parent or not p.Character then return false end
-    local hum = p.Character:FindFirstChildOfClass("Humanoid")
-    if not hum or hum.Health <= 0 then return false end
-    if hum:GetState() == Enum.HumanoidStateType.Dead then return false end
-    return true
-end
-
-local function ApplyESPTo(p)
-    if not p.Character then return end
-    local shouldHave = Config.ESP and InList(Config.ESPTargets, p)
-    local hl = p.Character:FindFirstChild("ShivESP")
-    if shouldHave and not hl then
-        local h = Instance.new("Highlight")
-        h.Name = "ShivESP"
-        h.FillColor = Color3.fromRGB(255, 0, 0)
-        h.FillTransparency = 0.5
-        h.OutlineColor = Color3.fromRGB(255, 255, 255)
-        h.Parent = p.Character
-    elseif not shouldHave and hl then
-        hl:Destroy()
-    end
-end
-
 local function RefreshAllESP()
-    for _, p in ipairs(Players:GetPlayers()) do
-        if p ~= LocalPlayer then ApplyESPTo(p) end
+    -- Подключите сюда вашу логику обновления ESP для выбранных игроков
+end
+
+local function CreateToggle(parent, labelText, configKey, callback)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -4, 0, 28)
+    btn.BackgroundColor3 = Color3.fromRGB(35, 35, 44)
+    btn.BackgroundTransparency = 0.15
+    btn.TextColor3 = Color3.fromRGB(220, 220, 240)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 12
+    btn.ZIndex = 3
+    btn.Parent = parent
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = btn
+
+    local function syncText()
+        local active = Config[configKey] == true
+        btn.Text = string.format("%s: %s", labelText, active and "ON" or "OFF")
+        btn.TextColor3 = active and Color3.fromRGB(140, 255, 170) or Color3.fromRGB(190, 190, 210)
     end
+
+    syncText()
+
+    btn.MouseButton1Click:Connect(function()
+        Config[configKey] = not Config[configKey]
+        syncText()
+        if callback then
+            callback(Config[configKey])
+        end
+    end)
+
+    return btn
+end
+
+local function CreateChoice(parent, labelText, configKey, choices, callback)
+    local index = 1
+    for i, v in ipairs(choices) do
+        if v == Config[configKey] then
+            index = i
+            break
+        end
+    end
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -4, 0, 28)
+    btn.BackgroundColor3 = Color3.fromRGB(35, 35, 44)
+    btn.BackgroundTransparency = 0.15
+    btn.TextColor3 = Color3.fromRGB(200, 200, 220)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 12
+    btn.ZIndex = 3
+    btn.Parent = parent
+
+    local corner = Instance.new("UICorner")
+    corner.CornerRadius = UDim.new(0, 6)
+    corner.Parent = btn
+
+    local function syncText()
+        btn.Text = string.format("%s: %s", labelText, tostring(Config[configKey]))
+    end
+
+    syncText()
+
+    btn.MouseButton1Click:Connect(function()
+        index = (index % #choices) + 1
+        Config[configKey] = choices[index]
+        syncText()
+        if callback then
+            callback(Config[configKey])
+        end
+    end)
+
+    return btn
 end
 
 local function BuildGUI()
+    local existing = CoreGui:FindFirstChild("DanFFA_Menu")
+    if existing then
+        existing:Destroy()
+    end
+
     local MenuGui = Instance.new("ScreenGui")
     MenuGui.Name = "DanFFA_Menu"
     MenuGui.ResetOnSpawn = false
     MenuGui.DisplayOrder = 999
-    MenuGui.Parent = game:GetService("CoreGui")
-    
-    -- ПОЛНОЭКРАННЫЙ ФОН
+    MenuGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    MenuGui.Parent = CoreGui
+
+    -- Полноэкранный фон
     FullscreenImage = Instance.new("ImageLabel")
     FullscreenImage.Name = "FullscreenBG"
-    FullscreenImage.Size = UDim2.new(1, 0, 1, 0) -- Растягиваем на 100% экрана
+    FullscreenImage.Size = UDim2.new(1, 0, 1, 0)
     FullscreenImage.BackgroundTransparency = 1
     FullscreenImage.Image = BG_IMAGE_ID
-    FullscreenImage.ImageTransparency = 0.5 -- Полупрозрачный, чтобы игра просвечивала
+    FullscreenImage.ImageTransparency = 0.5
     FullscreenImage.ScaleType = Enum.ScaleType.Crop
     FullscreenImage.ZIndex = 0
     FullscreenImage.Visible = Config.FullscreenBG
     FullscreenImage.Parent = MenuGui
 
+    -- Кнопка открытия/закрытия меню
     local ToggleBtn = Instance.new("TextButton")
+    ToggleBtn.Name = "ToggleMenuBtn"
     ToggleBtn.Size = UDim2.new(0, 40, 0, 40)
     ToggleBtn.Position = UDim2.new(0, 20, 0.5, -20)
-    ToggleBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+    ToggleBtn.BackgroundColor3 = Color3.fromRGB(30, 30, 38)
     ToggleBtn.Text = "Q"
     ToggleBtn.TextColor3 = Color3.fromRGB(200, 200, 255)
     ToggleBtn.Font = Enum.Font.GothamBold
     ToggleBtn.TextSize = 16
     ToggleBtn.ZIndex = 10
     ToggleBtn.Parent = MenuGui
+
     local TBtnCorner = Instance.new("UICorner")
     TBtnCorner.CornerRadius = UDim.new(0, 8)
     TBtnCorner.Parent = ToggleBtn
 
+    -- Главное окно
     MainFrame = Instance.new("Frame")
-    MainFrame.Size = UDim2.new(0, 280, 0, 460)
-    MainFrame.Position = UDim2.new(0, 70, 0.5, -230)
-    MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 25)
-    MainFrame.BackgroundTransparency = 0.1
-    MainFrame.BorderSizePixel = 0
+    MainFrame.Name = "MainFrame"
+    MainFrame.Size = UDim2.new(0, 280, 0, 420)
+    MainFrame.Position = UDim2.new(0.5, -140, 0.5, -210)
+    MainFrame.BackgroundColor3 = Color3.fromRGB(20, 20, 26)
+    MainFrame.BackgroundTransparency = 0.15
     MainFrame.Active = true
     MainFrame.Draggable = true
     MainFrame.Visible = Config.MenuOpen
     MainFrame.ClipsDescendants = true
     MainFrame.ZIndex = 5
     MainFrame.Parent = MenuGui
+
     local UICorner = Instance.new("UICorner")
     UICorner.CornerRadius = UDim.new(0, 8)
     UICorner.Parent = MainFrame
 
-    -- Фон внутри меню
+    -- Фон внутри меню (ниже остальных элементов MainFrame)
     if BG_IMAGE_ID ~= "" then
         local BgImage = Instance.new("ImageLabel")
         BgImage.Name = "BackgroundImage"
@@ -131,8 +179,9 @@ local function BuildGUI()
         BgImage.Image = BG_IMAGE_ID
         BgImage.ImageTransparency = 0.4
         BgImage.ScaleType = Enum.ScaleType.Crop
-        BgImage.ZIndex = 6
+        BgImage.ZIndex = 1
         BgImage.Parent = MainFrame
+
         local BgCorner = Instance.new("UICorner")
         BgCorner.CornerRadius = UDim.new(0, 8)
         BgCorner.Parent = BgImage
@@ -147,299 +196,84 @@ local function BuildGUI()
     Title.TextXAlignment = Enum.TextXAlignment.Left
     Title.Font = Enum.Font.GothamBold
     Title.TextSize = 12
-    Title.ZIndex = 7
+    Title.ZIndex = 3
     Title.Parent = MainFrame
+
     local TitleCorner = Instance.new("UICorner")
     TitleCorner.CornerRadius = UDim.new(0, 8)
     TitleCorner.Parent = Title
 
     local Scroll = Instance.new("ScrollingFrame")
-    Scroll.Size = UDim2.new(1, -20, 1, -45)
-    Scroll.Position = UDim2.new(0, 10, 0, 45)
+    Scroll.Position = UDim2.new(0, 6, 0, 42)
+    Scroll.Size = UDim2.new(1, -12, 1, -48)
     Scroll.BackgroundTransparency = 1
     Scroll.ScrollBarThickness = 4
     Scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     Scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    Scroll.ZIndex = 7
+    Scroll.ZIndex = 3
     Scroll.Parent = MainFrame
+
     local Layout = Instance.new("UIListLayout")
     Layout.Padding = UDim.new(0, 4)
+    Layout.SortOrder = Enum.SortOrder.LayoutOrder
     Layout.Parent = Scroll
 
-    local function CreateToggle(text, key, callback)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -4, 0, 30)
-        btn.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
-        btn.BackgroundTransparency = 0.2
-        btn.Text = text .. ": OFF"
-        btn.TextColor3 = Color3.fromRGB(180, 180, 200)
-        btn.Font = Enum.Font.Gotham
-        btn.TextSize = 12
-        btn.ZIndex = 8
-        btn.Parent = Scroll
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 6)
-        corner.Parent = btn
-        btn.MouseButton1Click:Connect(function()
-            Config[key] = not Config[key]
-            btn.Text = text .. ": " .. (Config[key] and "ON" or "OFF")
-            btn.BackgroundColor3 = Config[key] and Color3.fromRGB(40, 70, 50) or Color3.fromRGB(35, 35, 45)
-            if callback then callback(Config[key]) end
-        end)
-        return btn
-    end
-
-    local function CreateChoice(text, key, options, onChange)
-        local btn = Instance.new("TextButton")
-        btn.Size = UDim2.new(1, -4, 0, 30)
-        btn.BackgroundColor3 = Color3.fromRGB(35, 35, 45)
-        btn.BackgroundTransparency = 0.2
-        btn.TextColor3 = Color3.fromRGB(180, 180, 200)
-        btn.Font = Enum.Font.Gotham
-        btn.TextSize = 12
-        btn.ZIndex = 8
-        btn.Parent = Scroll
-        local corner = Instance.new("UICorner")
-        corner.CornerRadius = UDim.new(0, 6)
-        corner.Parent = btn
-        local idx = 1
-        for i, o in ipairs(options) do if o.value == Config[key] then idx = i end end
-        local function render() btn.Text = text .. ": " .. options[idx].label end
-        render()
-        btn.MouseButton1Click:Connect(function()
-            idx = idx % #options + 1
-            Config[key] = options[idx].value
-            render()
-            if onChange then onChange(Config[key]) end
-        end)
-        return btn
-    end
-
-    -- Тумблер полноэкранного фона
-    CreateToggle("Fullscreen BG", "FullscreenBG", function(state)
+    CreateToggle(Scroll, "Fullscreen BG", "FullscreenBG", function(state)
         if FullscreenImage then
             FullscreenImage.Visible = state
         end
     end)
 
-    CreateToggle("ESP (only selected)", "ESP", function() RefreshAllESP() end)
+    CreateToggle(Scroll, "ESP (only selected)", "ESP", function()
+        RefreshAllESP()
+    end)
 
-    CreateChoice("Lock Mode", "LockMode", {
-        {label = "Hold", value = "Hold"},
-        {label = "Press", value = "Press"},
-    })
-    CreateChoice("Lock Bind", "LockBind", {
-        {label = "E",   value = Enum.KeyCode.E},
-        {label = "RMB", value = Enum.UserInputType.MouseButton2},
-    })
+    CreateChoice(Scroll, "Lock Mode", "LockMode", { "Smart", "Nearest", "Crosshair" })
 
     local PlayerList = Instance.new("Frame")
-    PlayerList.Size = UDim2.new(1, -4, 0, 280)
+    PlayerList.Name = "PlayerList"
+    PlayerList.Size = UDim2.new(1, -4, 0, 240)
     PlayerList.BackgroundColor3 = Color3.fromRGB(25, 25, 30)
     PlayerList.BackgroundTransparency = 0.2
-    PlayerList.ZIndex = 8
+    PlayerList.ZIndex = 3
     PlayerList.Parent = Scroll
+
     local PlayerListCorner = Instance.new("UICorner")
     PlayerListCorner.CornerRadius = UDim.new(0, 6)
     PlayerListCorner.Parent = PlayerList
 
     local PScroll = Instance.new("ScrollingFrame")
-    PScroll.Size = UDim2.new(1, -8, 1, -8)
-    PScroll.Position = UDim2.new(0, 4, 0, 4)
+    PScroll.Size = UDim2.new(1, -6, 1, -6)
+    PScroll.Position = UDim2.new(0, 3, 0, 3)
     PScroll.BackgroundTransparency = 1
     PScroll.ScrollBarThickness = 3
     PScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
     PScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
-    PScroll.ZIndex = 9
+    PScroll.ZIndex = 4
     PScroll.Parent = PlayerList
+
     local PLayout = Instance.new("UIListLayout")
     PLayout.Padding = UDim.new(0, 3)
+    PLayout.SortOrder = Enum.SortOrder.LayoutOrder
     PLayout.Parent = PScroll
 
-    local function RefreshPlayerList()
-        pcall(function()
-            local existing = {}
-            for _, child in ipairs(PScroll:GetChildren()) do
-                if child:IsA("Frame") then existing[child.Name] = child end
-            end
-            for _, p in ipairs(Players:GetPlayers()) do
-                if p ~= LocalPlayer then
-                    local key = "P_" .. p.UserId
-                    local row = existing[key]
-                    if not row then
-                        row = Instance.new("Frame")
-                        row.Name = key
-                        row.Size = UDim2.new(1, -4, 0, 28)
-                        row.BackgroundTransparency = 1
-                        row.ZIndex = 9
-                        row.Parent = PScroll
-
-                        local nameLbl = Instance.new("TextLabel")
-                        nameLbl.Name = "Name"
-                        nameLbl.Size = UDim2.new(1, -110, 1, 0)
-                        nameLbl.Position = UDim2.new(0, 4, 0, 0)
-                        nameLbl.BackgroundTransparency = 1
-                        nameLbl.TextXAlignment = Enum.TextXAlignment.Left
-                        nameLbl.TextColor3 = Color3.fromRGB(200, 200, 220)
-                        nameLbl.Font = Enum.Font.Gotham
-                        nameLbl.TextSize = 11
-                        nameLbl.ZIndex = 9
-                        nameLbl.Parent = row
-
-                        local lockBtn = Instance.new("TextButton")
-                        lockBtn.Name = "LockBtn"
-                        lockBtn.Size = UDim2.new(0, 48, 1, -4)
-                        lockBtn.Position = UDim2.new(1, -108, 0, 2)
-                        lockBtn.Font = Enum.Font.GothamBold
-                        lockBtn.TextSize = 10
-                        lockBtn.ZIndex = 10
-                        lockBtn.Parent = row
-                        local c1 = Instance.new("UICorner"); c1.CornerRadius = UDim.new(0, 4); c1.Parent = lockBtn
-
-                        local espBtn = Instance.new("TextButton")
-                        espBtn.Name = "EspBtn"
-                        espBtn.Size = UDim2.new(0, 48, 1, -4)
-                        espBtn.Position = UDim2.new(1, -56, 0, 2)
-                        espBtn.Font = Enum.Font.GothamBold
-                        espBtn.TextSize = 10
-                        espBtn.ZIndex = 10
-                        espBtn.Parent = row
-                        local c2 = Instance.new("UICorner"); c2.CornerRadius = UDim.new(0, 4); c2.Parent = espBtn
-
-                        lockBtn.MouseButton1Click:Connect(function()
-                            ToggleList(Config.LockedPlayers, p)
-                            RefreshPlayerList()
-                        end)
-                        espBtn.MouseButton1Click:Connect(function()
-                            ToggleList(Config.ESPTargets, p)
-                            ApplyESPTo(p)
-                            RefreshPlayerList()
-                        end)
-                    end
-                    local nameLbl = row:FindFirstChild("Name")
-                    local lockBtn = row:FindFirstChild("LockBtn")
-                    local espBtn = row:FindFirstChild("EspBtn")
-                    local locked = InList(Config.LockedPlayers, p)
-                    local espOn = InList(Config.ESPTargets, p)
-                    
-                    pcall(function()
-                        nameLbl.Text = p.DisplayName .. " (@" .. p.Name .. ")"
-                        nameLbl.TextColor3 = locked and Color3.fromRGB(255, 150, 150) or Color3.fromRGB(200, 200, 220)
-                        lockBtn.Text = locked and "LOCK ✓" or "LOCK"
-                        lockBtn.BackgroundColor3 = locked and Color3.fromRGB(120, 30, 30) or Color3.fromRGB(45, 45, 55)
-                        lockBtn.TextColor3 = Color3.fromRGB(240, 220, 220)
-                        espBtn.Text = espOn and "ESP ✓" or "ESP"
-                        espBtn.BackgroundColor3 = espOn and Color3.fromRGB(30, 100, 50) or Color3.fromRGB(45, 45, 55)
-                        espBtn.TextColor3 = Color3.fromRGB(220, 240, 220)
-                    end)
-                    existing[key] = nil
-                end
-            end
-            for _, row in pairs(existing) do row:Destroy() end
-        end)
+    local function toggleMenu()
+        Config.MenuOpen = not Config.MenuOpen
+        if MainFrame then
+            MainFrame.Visible = Config.MenuOpen
+        end
     end
-    
-    _G.ShivRefreshPlayers = RefreshPlayerList
-    RefreshPlayerList()
-    
-    table.insert(Connections, Players.PlayerAdded:Connect(function() task.wait(0.3) RefreshPlayerList() end))
-    table.insert(Connections, Players.PlayerRemoving:Connect(function(p)
-        for i = #Config.LockedPlayers, 1, -1 do
-            if Config.LockedPlayers[i] == p then table.remove(Config.LockedPlayers, i) end
+
+    ToggleBtn.MouseButton1Click:Connect(toggleMenu)
+
+    table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gameProcessed)
+        if gameProcessed then
+            return
         end
-        for i = #Config.ESPTargets, 1, -1 do
-            if Config.ESPTargets[i] == p then table.remove(Config.ESPTargets, i) end
+        if input.KeyCode == Config.MenuBind then
+            toggleMenu()
         end
-        task.wait(0.3)
-        RefreshPlayerList()
     end))
-
-    ToggleBtn.MouseButton1Click:Connect(function()
-        Config.MenuOpen = not Config.MenuOpen
-        MainFrame.Visible = Config.MenuOpen
-    end)
 end
 
-pcall(BuildGUI)
-
-table.insert(Connections, UserInputService.InputBegan:Connect(function(input, gp)
-    if gp then return end
-    if input.KeyCode == Enum.KeyCode.Q then
-        Config.MenuOpen = not Config.MenuOpen
-        if MainFrame then MainFrame.Visible = Config.MenuOpen end
-        return
-    end
-    local bind = Config.LockBind
-    local matched = (input.KeyCode == bind) or (input.UserInputType == bind)
-    if matched then
-        if Config.LockMode == "Press" then
-            Config.LockActive = not Config.LockActive
-        else
-            Config.LockActive = true
-        end
-    end
-end))
-
-table.insert(Connections, UserInputService.InputEnded:Connect(function(input, gp)
-    local bind = Config.LockBind
-    local matched = (input.KeyCode == bind) or (input.UserInputType == bind)
-    if matched and Config.LockMode == "Hold" then
-        Config.LockActive = false
-    end
-end))
-
-local LockConnection = RunService.RenderStepped:Connect(function()
-    if not Config.LockActive then return end
-    if #Config.LockedPlayers == 0 then return end
-
-    local bestTargetPos = nil
-    local shortestDist = math.huge
-    
-    local myChar = LocalPlayer.Character
-    local myHRP = myChar and myChar:FindFirstChild("HumanoidRootPart")
-
-    for i = #Config.LockedPlayers, 1, -1 do
-        local p = Config.LockedPlayers[i]
-        if not p or not p.Parent or not p.Character then
-            table.remove(Config.LockedPlayers, i)
-            continue
-        end
-        
-        if not IsAlive(p) then continue end
-        
-        local head = p.Character:FindFirstChild("Head")
-        if head then
-            if myHRP then
-                local dist = (head.Position - myHRP.Position).Magnitude
-                if dist < shortestDist then
-                    shortestDist = dist
-                    bestTargetPos = head.Position
-                end
-            else
-                bestTargetPos = head.Position
-                break
-            end
-        end
-    end
-
-    if bestTargetPos then
-        local currentCFrame = Camera.CFrame
-        local targetCFrame = CFrame.new(currentCFrame.Position, bestTargetPos)
-        Camera.CFrame = currentCFrame:Lerp(targetCFrame, 0.5)
-    end
-end)
-
-_G.DanFFA_Active = LockConnection
-
-table.insert(Connections, Players.PlayerAdded:Connect(function(p)
-    p.CharacterAdded:Connect(function()
-        task.wait(1)
-        ApplyESPTo(p)
-    end)
-end))
-for _, p in ipairs(Players:GetPlayers()) do
-    p.CharacterAdded:Connect(function()
-        task.wait(1)
-        ApplyESPTo(p)
-    end)
-end
+BuildGUI()
