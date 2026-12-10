@@ -1,4 +1,4 @@
--- ===== LOCK =====
+-- ===== LOCK (патч: гарантированный запуск) =====
 local targetCache = {list = {}, stamp = 0}
 local TARGET_CACHE_TTL = 0.1
 
@@ -6,14 +6,11 @@ local function rebuildTargetCache()
     local now = os.clock()
     if now - targetCache.stamp < TARGET_CACHE_TTL then return end
     targetCache.stamp = now
-
     local list = targetCache.list
     table.clear(list)
-
     local myChar = LocalPlayer.Character
     local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
     if not myRoot then return end
-
     for plr in pairs(Selected) do
         if plr ~= LocalPlayer and isAlive(plr) then
             local root = getRoot(plr)
@@ -28,7 +25,6 @@ local function pickTarget(myRoot)
     local best, bestDist = nil, math.huge
     local list = targetCache.list
     local mode = Config.LockMode
-
     if mode == "Crosshair" then
         local vp = Camera.ViewportSize
         local cx, cy = vp.X / 2, vp.Y / 2
@@ -38,9 +34,7 @@ local function pickTarget(myRoot)
             if onScreen then
                 local dx, dy = sp.X - cx, sp.Y - cy
                 local d = dx * dx + dy * dy
-                if d < bestDist then
-                    best, bestDist = e.plr, d
-                end
+                if d < bestDist then best, bestDist = e.plr, d end
             end
         end
     else
@@ -49,9 +43,7 @@ local function pickTarget(myRoot)
             local e = list[i]
             local dx, dy, dz = e.pos.X - mp.X, e.pos.Y - mp.Y, e.pos.Z - mp.Z
             local d = dx * dx + dy * dy + dz * dz
-            if d < bestDist then
-                best, bestDist = e.plr, d
-            end
+            if d < bestDist then best, bestDist = e.plr, d end
         end
     end
     return best
@@ -66,32 +58,23 @@ local function setStatus(text, color)
     end
 end
 
-updateLock = function()
+-- ВАЖНО: updateLock объявлен ДО setLockState
+local function updateLock()
     if not Config.LockActive then return end
     if not Camera then Camera = workspace.CurrentCamera end
     if not Camera then return end
-
     rebuildTargetCache()
-
     local myChar = LocalPlayer.Character
     local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
     if not myRoot then return end
-
     local target = pickTarget(myRoot)
-    if not target then
-        setStatus("Status: no target", Theme.Off)
-        return
-    end
+    if not target then setStatus("Status: no target", Theme.Off) return end
     local root = getRoot(target)
     if not root then return end
-
-    -- камера следует за персонажем, смотрит на цель
     local camPos = myRoot.Position + Vector3.new(0, 1.5, 0)
     local lookAt = root.Position
-
     local dx, dy, dz = lookAt.X - camPos.X, lookAt.Y - camPos.Y, lookAt.Z - camPos.Z
     if dx * dx + dy * dy + dz * dz < 0.01 then return end
-
     Camera.CFrame = CFrame.lookAt(camPos, lookAt)
     setStatus("Status: locked -> " .. target.Name, Theme.On)
 end
@@ -99,7 +82,7 @@ end
 local prevCameraType
 local lockBound = false
 
-setLockState = function(state)
+local function setLockState(state)
     Config.LockActive = state
     if state then
         if not lockBound then
@@ -108,12 +91,11 @@ setLockState = function(state)
             RunService:BindToRenderStep("DanFFA_Lock", Enum.RenderPriority.Camera.Value + 1, updateLock)
             lockBound = true
         end
+        setStatus("Status: locking...", Theme.On)
     else
         if lockBound then
             pcall(function() RunService:UnbindFromRenderStep("DanFFA_Lock") end)
-            if prevCameraType then
-                Camera.CameraType = prevCameraType
-            end
+            if prevCameraType then Camera.CameraType = prevCameraType end
             prevCameraType = nil
             lockBound = false
         end
@@ -121,10 +103,9 @@ setLockState = function(state)
     end
 end
 
-isLockInput = function(input)
+local function isLockInput(input)
     if Config.LockBindMode == "RMB" then
         return input.UserInputType == Enum.UserInputType.MouseButton2
-    else
-        return input.KeyCode == Enum.KeyCode.E
     end
+    return input.KeyCode == Enum.KeyCode.E
 end
