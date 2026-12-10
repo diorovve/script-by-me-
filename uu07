@@ -1,7 +1,152 @@
--- ===== LOCK (третье лицо) =====
+--[[
+    Dan FFA — v3 (third-person lock)
+    Devs: diorovve & sobhanlover
+    Clean, no external deps.
+]]
+
+if _G.DanFFA_v3 then return end
+_G.DanFFA_v3 = true
+
+-- services
+local Players    = game:GetService("Players")
+local UIS        = game:GetService("UserInputService")
+local RunService = game:GetService("RunService")
+local CoreGui    = game:GetService("CoreGui")
+
+local LP     = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+
+-- ============================================================
+-- CONFIG
+-- ============================================================
+local Config = {
+    esp      = false,
+    lockMode = "Smart",   -- Smart | Nearest | Crosshair
+    lockBind = "E",       -- E | RMB
+    lockAct  = "Toggle",  -- Toggle | Hold
+    menuBind = Enum.KeyCode.Q,
+    menuOpen = true,
+}
+
+-- ============================================================
+-- THEME
+-- ============================================================
+local T = {
+    bg      = Color3.fromRGB(16, 16, 22),
+    panel   = Color3.fromRGB(22, 22, 30),
+    card    = Color3.fromRGB(30, 30, 40),
+    hover   = Color3.fromRGB(40, 40, 54),
+    accent  = Color3.fromRGB(120, 90, 255),
+    accent2 = Color3.fromRGB(80, 200, 255),
+    on      = Color3.fromRGB(120, 255, 170),
+    off     = Color3.fromRGB(150, 150, 172),
+    text    = Color3.fromRGB(232, 232, 246),
+    textDim = Color3.fromRGB(150, 150, 172),
+    sel     = Color3.fromRGB(58, 122, 82),
+    stroke  = Color3.fromRGB(58, 58, 78),
+}
+
+-- ============================================================
+-- STATE
+-- ============================================================
+local Selected = {}   -- [Player] = true
+local ESPData  = {}   -- [Player] = {hl}
+local Rows     = {}   -- [Player] = {row, status, check}
+local Conns    = {}
+local StatusLbl
+
+local lockBound   = false
+local prevCamType = nil
+local lockActive  = false
+local lockOffset  = nil   -- смещение камеры от персонажа
+
+local function track(c)
+    Conns[#Conns + 1] = c
+    return c
+end
+
+local function disconnectAll()
+    for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
+    table.clear(Conns)
+end
+
+-- ============================================================
+-- helpers
+-- ============================================================
+local function isAlive(plr)
+    local ch = plr and plr.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    return hum and hum.Health > 0 and ch:FindFirstChild("Head") ~= nil
+end
+
+local function getRoot(plr)
+    local ch = plr and plr.Character
+    return ch and (ch:FindFirstChild("HumanoidRootPart") or ch:FindFirstChild("Head"))
+end
+
+local function setStatus(text, color)
+    if StatusLbl and StatusLbl.Text ~= text then
+        StatusLbl.Text = text
+        StatusLbl.TextColor3 = color
+    end
+end
+
+local function corner(parent, r)
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, r or 8)
+    c.Parent = parent
+    return c
+end
+
+local function stroke(parent, color, th)
+    local s = Instance.new("UIStroke")
+    s.Color = color or T.stroke
+    s.Thickness = th or 1
+    s.Transparency = 0.3
+    s.Parent = parent
+    return s
+end
+
+-- ============================================================
+-- ESP
+-- ============================================================
+local function createESP(plr)
+    if not Config.esp or not Selected[plr] or ESPData[plr] then return end
+    local ch = plr.Character
+    if not ch then return end
+    local hl = Instance.new("Highlight")
+    hl.Name = "DanFFA_HL"
+    hl.FillColor = Color3.fromRGB(255, 90, 90)
+    hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+    hl.FillTransparency = 0.55
+    hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    hl.Parent = ch
+    ESPData[plr] = {hl = hl}
+end
+
+local function destroyESP(plr)
+    local d = ESPData[plr]
+    if not d then return end
+    pcall(function() d.hl:Destroy() end)
+    ESPData[plr] = nil
+end
+
+local function refreshESP()
+    for plr in pairs(ESPData) do
+        if not Selected[plr] or not Config.esp then
+            destroyESP(plr)
+        end
+    end
+    if Config.esp then
+        for plr in pairs(Selected) do createESP(plr) end
+    end
+end
+
+-- ============================================================
+-- LOCK (third-person)
+-- ============================================================
 local cache = {list = {}, stamp = 0}
 local CACHE_TTL = 0.1
-local lockOffset = nil  -- смещение камеры от персонажа
 
 local function rebuildCache()
     local now = os.clock()
@@ -24,6 +169,7 @@ end
 local function pickTarget(myRoot)
     local best, bestD = nil, math.huge
     local list = cache.list
+
     if Config.lockMode == "Crosshair" then
         local vp = Camera.ViewportSize
         local cx, cy = vp.X / 2, vp.Y / 2
@@ -61,19 +207,18 @@ local function updateLock()
         return
     end
 
+    local off = lockOffset or Vector3.new(0, 8, 12)
+    local camPos = myRoot.Position + off
+
     local target = pickTarget(myRoot)
     if not target then
         setStatus("Status: no target", T.off)
-        -- даже без цели камера едет за персом в третьем лице
-        local camPos = myRoot.Position + (lockOffset or Vector3.new(0, 8, 12))
         Camera.CFrame = CFrame.new(camPos, myRoot.Position + Vector3.new(0, 0, -1))
         return
     end
     local root = getRoot(target)
     if not root then return end
 
-    -- камера в третьем лице: смещение сохранено, смотрит на цель
-    local camPos = myRoot.Position + (lockOffset or Vector3.new(0, 8, 12))
     local lookAt = root.Position
     local dx, dy, dz = lookAt.X - camPos.X, lookAt.Y - camPos.Y, lookAt.Z - camPos.Z
     if dx * dx + dy * dy + dz * dz < 0.01 then return end
@@ -90,7 +235,7 @@ local function startLock()
     if myRoot and Camera then
         lockOffset = Camera.CFrame.Position - myRoot.Position
     else
-        lockOffset = Vector3.new(0, 8, 12) -- fallback
+        lockOffset = Vector3.new(0, 8, 12)
     end
 
     prevCamType = Camera.CameraType
@@ -113,3 +258,463 @@ local function stopLock()
     lockOffset = nil
     setStatus("Status: idle", T.textDim)
 end
+
+local function setLockState(state)
+    if state then startLock() else stopLock() end
+end
+
+local function matchesLockInput(input)
+    if Config.lockBind == "RMB" then
+        return input.UserInputType == Enum.UserInputType.MouseButton2
+    end
+    return input.KeyCode == Enum.KeyCode.E
+end
+
+-- ============================================================
+-- UI builders
+-- ============================================================
+local function makeToggle(parent, label, key, onChange)
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 32)
+    btn.BackgroundColor3 = T.card
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.ZIndex = 3
+    btn.Parent = parent
+    corner(btn, 8); stroke(btn)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(1, -70, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = T.text
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.ZIndex = 4
+    lbl.Parent = btn
+
+    local pill = Instance.new("Frame")
+    pill.Size = UDim2.new(0, 44, 0, 20)
+    pill.Position = UDim2.new(1, -54, 0.5, -10)
+    pill.BackgroundColor3 = T.off
+    pill.ZIndex = 4
+    pill.Parent = btn
+    corner(pill, 10)
+
+    local knob = Instance.new("Frame")
+    knob.Size = UDim2.new(0, 16, 0, 16)
+    knob.Position = UDim2.new(0, 2, 0.5, -8)
+    knob.BackgroundColor3 = Color3.new(1,1,1)
+    knob.ZIndex = 5
+    knob.Parent = pill
+    corner(knob, 8)
+
+    local function sync()
+        local v = Config[key] == true
+        pill.BackgroundColor3 = v and T.on or T.off
+        knob.Position = v and UDim2.new(1, -18, 0.5, -8) or UDim2.new(0, 2, 0.5, -8)
+        lbl.TextColor3 = v and T.on or T.text
+    end
+    sync()
+
+    btn.MouseEnter:Connect(function() btn.BackgroundColor3 = T.hover end)
+    btn.MouseLeave:Connect(function() btn.BackgroundColor3 = T.card end)
+    btn.MouseButton1Click:Connect(function()
+        Config[key] = not Config[key]
+        sync()
+        if onChange then onChange(Config[key]) end
+    end)
+    return btn
+end
+
+local function makeChoice(parent, label, key, choices, onChange)
+    local idx = 1
+    for i, v in ipairs(choices) do
+        if v == Config[key] then idx = i break end
+    end
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -8, 0, 32)
+    btn.BackgroundColor3 = T.card
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.ZIndex = 3
+    btn.Parent = parent
+    corner(btn, 8); stroke(btn)
+
+    local lbl = Instance.new("TextLabel")
+    lbl.Size = UDim2.new(0.5, -10, 1, 0)
+    lbl.Position = UDim2.new(0, 10, 0, 0)
+    lbl.BackgroundTransparency = 1
+    lbl.Text = label
+    lbl.TextColor3 = T.textDim
+    lbl.TextXAlignment = Enum.TextXAlignment.Left
+    lbl.Font = Enum.Font.Gotham
+    lbl.TextSize = 12
+    lbl.ZIndex = 4
+    lbl.Parent = btn
+
+    local val = Instance.new("TextLabel")
+    val.Size = UDim2.new(0.5, -10, 1, 0)
+    val.Position = UDim2.new(0.5, 0, 0, 0)
+    val.BackgroundTransparency = 1
+    val.Text = tostring(Config[key])
+    val.TextColor3 = T.accent2
+    val.TextXAlignment = Enum.TextXAlignment.Right
+    val.Font = Enum.Font.GothamMedium
+    val.TextSize = 12
+    val.ZIndex = 4
+    val.Parent = btn
+
+    btn.MouseEnter:Connect(function() btn.BackgroundColor3 = T.hover end)
+    btn.MouseLeave:Connect(function() btn.BackgroundColor3 = T.card end)
+    btn.MouseButton1Click:Connect(function()
+        idx = (idx % #choices) + 1
+        Config[key] = choices[idx]
+        val.Text = tostring(Config[key])
+        if onChange then onChange(Config[key]) end
+    end)
+    return btn
+end
+
+-- ============================================================
+-- GUI
+-- ============================================================
+local function buildGUI()
+    disconnectAll()
+    local old = CoreGui:FindFirstChild("DanFFA_v3")
+    if old then old:Destroy() end
+
+    local gui = Instance.new("ScreenGui")
+    gui.Name = "DanFFA_v3"
+    gui.ResetOnSpawn = false
+    gui.DisplayOrder = 999
+    gui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+    gui.Parent = CoreGui
+
+    -- Q button
+    local qbtn = Instance.new("TextButton")
+    qbtn.Size = UDim2.new(0, 44, 0, 44)
+    qbtn.Position = UDim2.new(0, 20, 0.5, -22)
+    qbtn.BackgroundColor3 = T.accent
+    qbtn.Text = "Q"
+    qbtn.TextColor3 = Color3.new(1,1,1)
+    qbtn.Font = Enum.Font.GothamBold
+    qbtn.TextSize = 18
+    qbtn.AutoButtonColor = false
+    qbtn.ZIndex = 10
+    qbtn.Parent = gui
+    corner(qbtn, 10); stroke(qbtn, T.accent2)
+    qbtn.MouseEnter:Connect(function() qbtn.BackgroundColor3 = T.accent2 end)
+    qbtn.MouseLeave:Connect(function() qbtn.BackgroundColor3 = T.accent end)
+
+    -- main frame
+    local main = Instance.new("Frame")
+    main.Size = UDim2.new(0, 300, 0, 520)
+    main.Position = UDim2.new(0.5, -150, 0.5, -260)
+    main.BackgroundColor3 = T.bg
+    main.Active = true
+    main.Visible = Config.menuOpen
+    main.ClipsDescendants = true
+    main.ZIndex = 5
+    main.Parent = gui
+    corner(main, 12); stroke(main)
+
+    -- drag
+    local dragStart, startPos
+    main.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1
+        or input.UserInputType == Enum.UserInputType.Touch then
+            dragStart = input.Position
+            startPos = main.Position
+            input.Changed:Connect(function()
+                if input.UserInputState == Enum.UserInputState.End then
+                    dragStart = nil
+                end
+            end)
+        end
+    end)
+    main.InputChanged:Connect(function(input)
+        if dragStart and (input.UserInputType == Enum.UserInputType.MouseMovement
+        or input.UserInputType == Enum.UserInputType.Touch) then
+            local d = input.Position - dragStart
+            main.Position = UDim2.new(
+                startPos.X.Scale, startPos.X.Offset + d.X,
+                startPos.Y.Scale, startPos.Y.Offset + d.Y)
+        end
+    end)
+
+    -- header
+    local header = Instance.new("Frame")
+    header.Size = UDim2.new(1, 0, 0, 54)
+    header.BackgroundColor3 = T.panel
+    header.ZIndex = 6
+    header.Parent = main
+    corner(header, 12)
+
+    local grad = Instance.new("UIGradient")
+    grad.Color = ColorSequence.new({
+        ColorSequenceKeypoint.new(0, T.accent),
+        ColorSequenceKeypoint.new(1, T.accent2),
+    })
+    grad.Rotation = 20
+    grad.Transparency = NumberSequence.new({
+        NumberSequenceKeypoint.new(0, 0.75),
+        NumberSequenceKeypoint.new(1, 0.95),
+    })
+    grad.Parent = header
+
+    local title = Instance.new("TextLabel")
+    title.Size = UDim2.new(1, -20, 0, 24)
+    title.Position = UDim2.new(0, 14, 0, 8)
+    title.BackgroundTransparency = 1
+    title.Text = "Dan FFA"
+    title.TextColor3 = T.text
+    title.TextXAlignment = Enum.TextXAlignment.Left
+    title.Font = Enum.Font.GothamBold
+    title.TextSize = 16
+    title.ZIndex = 7
+    title.Parent = header
+
+    local sub = Instance.new("TextLabel")
+    sub.Size = UDim2.new(1, -20, 0, 16)
+    sub.Position = UDim2.new(0, 14, 0, 30)
+    sub.BackgroundTransparency = 1
+    sub.Text = "diorovve & sobhanlover"
+    sub.TextColor3 = T.textDim
+    sub.TextXAlignment = Enum.TextXAlignment.Left
+    sub.Font = Enum.Font.Gotham
+    sub.TextSize = 11
+    sub.ZIndex = 7
+    sub.Parent = header
+
+    -- scroll
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Position = UDim2.new(0, 10, 0, 62)
+    scroll.Size = UDim2.new(1, -20, 1, -70)
+    scroll.BackgroundTransparency = 1
+    scroll.ScrollBarThickness = 4
+    scroll.ScrollBarImageColor3 = T.accent
+    scroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    scroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    scroll.ZIndex = 3
+    scroll.Parent = main
+
+    local layout = Instance.new("UIListLayout")
+    layout.Padding = UDim.new(0, 6)
+    layout.SortOrder = Enum.SortOrder.LayoutOrder
+    layout.Parent = scroll
+
+    local function section(name)
+        local l = Instance.new("TextLabel")
+        l.Size = UDim2.new(1, -8, 0, 18)
+        l.BackgroundTransparency = 1
+        l.Text = name
+        l.TextColor3 = T.textDim
+        l.TextXAlignment = Enum.TextXAlignment.Left
+        l.Font = Enum.Font.GothamBold
+        l.TextSize = 11
+        l.ZIndex = 3
+        l.Parent = scroll
+    end
+
+    section("LOCK")
+    makeChoice(scroll, "Mode", "lockMode", {"Smart", "Nearest", "Crosshair"})
+    makeChoice(scroll, "Bind", "lockBind", {"E", "RMB"})
+    makeChoice(scroll, "Activation", "lockAct", {"Toggle", "Hold"})
+
+    section("ESP")
+    makeToggle(scroll, "ESP (only selected)", "esp", function() refreshESP() end)
+
+    section("PLAYERS")
+    local listFrame = Instance.new("Frame")
+    listFrame.Size = UDim2.new(1, -8, 0, 300)
+    listFrame.BackgroundColor3 = T.panel
+    listFrame.ZIndex = 3
+    listFrame.Parent = scroll
+    corner(listFrame, 8); stroke(listFrame)
+
+    local listScroll = Instance.new("ScrollingFrame")
+    listScroll.Size = UDim2.new(1, -8, 1, -8)
+    listScroll.Position = UDim2.new(0, 4, 0, 4)
+    listScroll.BackgroundTransparency = 1
+    listScroll.ScrollBarThickness = 3
+    listScroll.ScrollBarImageColor3 = T.accent
+    listScroll.CanvasSize = UDim2.new(0, 0, 0, 0)
+    listScroll.AutomaticCanvasSize = Enum.AutomaticSize.Y
+    listScroll.ZIndex = 4
+    listScroll.Parent = listFrame
+
+    local listLayout = Instance.new("UIListLayout")
+    listLayout.Padding = UDim.new(0, 4)
+    listLayout.SortOrder = Enum.SortOrder.LayoutOrder
+    listLayout.Parent = listScroll
+
+    StatusLbl = Instance.new("TextLabel")
+    StatusLbl.Size = UDim2.new(1, -20, 0, 18)
+    StatusLbl.Position = UDim2.new(0, 10, 1, -24)
+    StatusLbl.BackgroundTransparency = 1
+    StatusLbl.Text = "Status: idle"
+    StatusLbl.TextColor3 = T.textDim
+    StatusLbl.TextXAlignment = Enum.TextXAlignment.Left
+    StatusLbl.Font = Enum.Font.Gotham
+    StatusLbl.TextSize = 11
+    StatusLbl.ZIndex = 6
+    StatusLbl.Parent = main
+
+    local function makeRow(plr)
+        local row = Instance.new("TextButton")
+        row.Size = UDim2.new(1, -8, 0, 40)
+        row.BackgroundColor3 = Selected[plr] and T.sel or T.card
+        row.Text = ""
+        row.AutoButtonColor = false
+        row.ZIndex = 5
+        row.Parent = listScroll
+        corner(row, 6); stroke(row)
+
+        local av = Instance.new("ImageLabel")
+        av.Size = UDim2.new(0, 28, 0, 28)
+        av.Position = UDim2.new(0, 6, 0.5, -14)
+        av.BackgroundColor3 = T.panel
+        av.Image = "rbxthumb://type=AvatarHeadShot&id=" .. plr.UserId .. "&w=48&h=48"
+        av.ZIndex = 6
+        av.Parent = row
+        corner(av, 14)
+
+        local nm = Instance.new("TextLabel")
+        nm.Size = UDim2.new(1, -90, 0, 16)
+        nm.Position = UDim2.new(0, 42, 0, 5)
+        nm.BackgroundTransparency = 1
+        nm.Text = plr.Name
+        nm.TextColor3 = T.text
+        nm.TextXAlignment = Enum.TextXAlignment.Left
+        nm.Font = Enum.Font.GothamMedium
+        nm.TextSize = 12
+        nm.ZIndex = 6
+        nm.Parent = row
+
+        local st = Instance.new("TextLabel")
+        st.Size = UDim2.new(1, -90, 0, 12)
+        st.Position = UDim2.new(0, 42, 0, 21)
+        st.BackgroundTransparency = 1
+        st.Text = isAlive(plr) and "alive" or "dead"
+        st.TextColor3 = isAlive(plr) and T.on or T.off
+        st.TextXAlignment = Enum.TextXAlignment.Left
+        st.Font = Enum.Font.Gotham
+        st.TextSize = 10
+        st.ZIndex = 6
+        st.Parent = row
+
+        local chk = Instance.new("TextLabel")
+        chk.Size = UDim2.new(0, 22, 0, 22)
+        chk.Position = UDim2.new(1, -30, 0.5, -11)
+        chk.BackgroundTransparency = 1
+        chk.Text = Selected[plr] and "✓" or ""
+        chk.TextColor3 = T.on
+        chk.Font = Enum.Font.GothamBold
+        chk.TextSize = 16
+        chk.ZIndex = 6
+        chk.Parent = row
+
+        row.MouseEnter:Connect(function()
+            if not Selected[plr] then row.BackgroundColor3 = T.hover end
+        end)
+        row.MouseLeave:Connect(function()
+            if not Selected[plr] then row.BackgroundColor3 = T.card end
+        end)
+        row.MouseButton1Click:Connect(function()
+            Selected[plr] = not Selected[plr] or nil
+            row.BackgroundColor3 = Selected[plr] and T.sel or T.card
+            chk.Text = Selected[plr] and "✓" or ""
+            refreshESP()
+        end)
+
+        Rows[plr] = {row = row, status = st, check = chk}
+    end
+
+    local function refreshList()
+        for _, d in pairs(Rows) do d.row:Destroy() end
+        table.clear(Rows)
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP then makeRow(plr) end
+        end
+    end
+
+    refreshList()
+    track(Players.PlayerAdded:Connect(refreshList))
+    track(Players.PlayerRemoving:Connect(function(p)
+        Selected[p] = nil
+        destroyESP(p)
+        local d = Rows[p]
+        if d then d.row:Destroy(); Rows[p] = nil end
+        refreshList()
+    end))
+
+    local function toggleMenu()
+        Config.menuOpen = not Config.menuOpen
+        main.Visible = Config.menuOpen
+    end
+
+    qbtn.MouseButton1Click:Connect(toggleMenu)
+
+    -- input
+    track(UIS.InputBegan:Connect(function(input, gp)
+        if input.KeyCode == Config.menuBind then
+            toggleMenu()
+            return
+        end
+        if matchesLockInput(input) then
+            if Config.lockAct == "Toggle" then
+                setLockState(not lockActive)
+            else
+                setLockState(true)
+            end
+        end
+    end))
+
+    track(UIS.InputEnded:Connect(function(input, gp)
+        if Config.lockAct == "Hold" and matchesLockInput(input) then
+            setLockState(false)
+        end
+    end))
+end
+
+-- ============================================================
+-- throttle loops
+-- ============================================================
+local statusAccum, espAccum = 0, 0
+
+track(RunService.Heartbeat:Connect(function(dt)
+    statusAccum = statusAccum + dt
+    if statusAccum >= 0.25 then
+        statusAccum = 0
+        for plr, d in pairs(Rows) do
+            if d.row.Parent then
+                local alive = isAlive(plr)
+                local txt = alive and "alive" or "dead"
+                if d.status.Text ~= txt then
+                    d.status.Text = txt
+                    d.status.TextColor3 = alive and T.on or T.off
+                end
+            end
+        end
+    end
+
+    espAccum = espAccum + dt
+    if espAccum >= 0.1 then
+        espAccum = 0
+        if Config.esp then
+            for plr in pairs(Selected) do
+                if isAlive(plr) then createESP(plr) else destroyESP(plr) end
+            end
+        end
+    end
+end))
+
+track(LP.CharacterAdded:Connect(function()
+    task.wait(1)
+    refreshESP()
+end))
+
+buildGUI()
